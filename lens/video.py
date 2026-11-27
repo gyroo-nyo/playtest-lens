@@ -107,16 +107,23 @@ class Recorder(threading.Thread):
                 self.last_frame = time.time()
                 self.on_frame(self.last_frame, chunk)
 
+    def _stats(self):
+        """[(path, stat)] of the segments. The recorder and the main loop both prune, so a file can
+        vanish between glob and stat: skip it (that race once killed the recorder thread)."""
+        out = []
+        for p in self.dir.glob('seg*.ts'):
+            try:
+                out.append((p, p.stat()))
+            except FileNotFoundError:
+                pass
+        return out
+
     def segments(self):
         """[(path, start, end)] in host time."""
-        segs = []
-        for p in self.dir.glob('seg*.ts'):
-            st = p.stat()
-            segs.append((str(p), created(st), st.st_mtime))
-        return segs
+        return [(str(p), created(st), st.st_mtime) for p, st in self._stats()]
 
     def prune(self):
-        for p in sorted(self.dir.glob('seg*.ts'), key=lambda p: p.stat().st_mtime)[:-self.keep]:
+        for p, _ in sorted(self._stats(), key=lambda x: x[1].st_mtime)[:-self.keep]:
             p.unlink(missing_ok=True)
 
     def restart(self):

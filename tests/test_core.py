@@ -817,3 +817,23 @@ def test_game_version_has_the_build_number():
     real = '    codePath=/data/app/x\n    versionCode=870 minSdk=26 targetSdk=36\n    versionName=12.8.22X.dev\n'
     assert adb.game_version(real) == '12.8.22X.dev b870'
     assert adb.game_version('    versionName=1.0\n') == '1.0' and adb.game_version('') == '?'
+
+
+def test_segments_and_prune_survive_a_file_vanishing(tmp_path, monkeypatch):
+    # Two threads prune at once: one deletes a segment between the other's glob and stat.
+    # That killed the recorder thread on 27 Nov ("No video from the phone" forever after).
+    from lens import video
+    rec = video.Recorder(None, tmp_path, keep=1)
+    for i in range(3):
+        (tmp_path / f'seg{i:06d}.ts').write_bytes(b'x')
+    real_glob = Path.glob
+
+    def glob_then_vanish(self, pattern):
+        found = list(real_glob(self, pattern))
+        found[0].unlink()          # the other thread got there first
+        return found
+    monkeypatch.setattr(Path, 'glob', glob_then_vanish)
+    assert len(rec.segments()) == 2
+    rec.prune()
+    monkeypatch.undo()
+    assert len(list(tmp_path.glob('seg*.ts'))) == 1
